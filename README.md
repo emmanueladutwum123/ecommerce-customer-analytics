@@ -2,7 +2,7 @@
 
 End-to-end customer analytics on the Olist Brazilian E-Commerce dataset (100k+ orders, 8 relational tables). Covers RFM segmentation, cohort retention, customer lifetime value, churn prediction, and delivery performance — from raw SQL to machine learning to executive dashboard.
 
-**[Live Tableau Dashboard →](https://public.tableau.com/app/profile/emmanuel.adutwum)**
+**[Live Tableau Dashboard →](https://emmanueladutwum123.github.io/ecommerce-customer-analytics/)**
 
 ---
 
