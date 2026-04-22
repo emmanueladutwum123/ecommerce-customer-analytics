@@ -114,15 +114,14 @@ WITH customer_stats AS (
 )
 SELECT *,
     -- Purchase frequency per year
-    CASE WHEN avg_days_between_orders > 0
-        THEN 365.0 / avg_days_between_orders
+    CASE WHEN EXTRACT(EPOCH FROM avg_days_between_orders) > 0
+        THEN 365.0 / (EXTRACT(EPOCH FROM avg_days_between_orders) / 86400.0)
         ELSE 1
     END                                                             AS purchase_freq_annual,
-    -- Simple 12-month CLV estimate: avg_order_value × purchase_freq × gross_margin
     avg_order_value
-        * CASE WHEN avg_days_between_orders > 0
-               THEN 365.0 / avg_days_between_orders ELSE 1 END
-        * 0.30                                                      AS clv_12m_est   -- 30% assumed margin
+        * CASE WHEN EXTRACT(EPOCH FROM avg_days_between_orders) > 0
+               THEN 365.0 / (EXTRACT(EPOCH FROM avg_days_between_orders) / 86400.0) ELSE 1 END
+        * 0.30                                                      AS clv_12m_est
 FROM customer_stats;
 
 

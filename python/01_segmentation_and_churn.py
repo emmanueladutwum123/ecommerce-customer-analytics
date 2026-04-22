@@ -15,7 +15,7 @@ from sklearn.cluster import KMeans
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
 from sklearn.metrics import (classification_report, confusion_matrix,
-                             roc_auc_score, roc_curve, AvgPrecisionScore)
+                             roc_auc_score, roc_curve, average_precision_score)
 from sklearn.pipeline import Pipeline
 
 warnings.filterwarnings("ignore")
@@ -37,6 +37,35 @@ def load_rfm(engine) -> pd.DataFrame:
 
 def load_clv(engine) -> pd.DataFrame:
     return pd.read_sql("SELECT * FROM vw_clv", engine)
+
+
+def load_enriched_features(engine) -> pd.DataFrame:
+    q = """
+        SELECT
+            c.customer_unique_id,
+            COUNT(DISTINCT o.order_id)                                          AS total_orders,
+            SUM(oi.price + oi.freight_value)                                    AS total_revenue,
+            AVG(oi.price + oi.freight_value)                                    AS avg_order_value,
+            AVG(oi.freight_value / NULLIF(oi.price + oi.freight_value, 0))      AS avg_freight_ratio,
+            AVG(r.review_score)                                                  AS avg_review_score,
+            SUM(CASE WHEN r.review_score <= 2 THEN 1 ELSE 0 END)               AS low_score_count,
+            AVG(EXTRACT(EPOCH FROM (o.order_delivered_customer
+                - o.order_purchase_timestamp)) / 86400)                         AS avg_delivery_days,
+            AVG(EXTRACT(EPOCH FROM (o.order_estimated_delivery
+                - o.order_delivered_customer)) / 86400)                         AS avg_days_early,
+            AVG(op.payment_installments)                                        AS avg_installments,
+            COUNT(DISTINCT oi.seller_id)                                        AS unique_sellers,
+            MAX(o.order_purchase_timestamp)::DATE                               AS last_order_date
+        FROM orders o
+        JOIN customers c           USING (customer_id)
+        JOIN order_items oi         USING (order_id)
+        JOIN order_payments op      USING (order_id)
+        LEFT JOIN order_reviews r   USING (order_id)
+        WHERE o.order_status = 'delivered'
+          AND o.order_delivered_customer IS NOT NULL
+        GROUP BY c.customer_unique_id
+    """
+    return pd.read_sql(q, engine)
 
 
 # ── K-Means customer segmentation on RFM ─────────────────────────────────────
@@ -103,23 +132,25 @@ def kmeans_segmentation(rfm: pd.DataFrame, n_clusters: int = 5) -> pd.DataFrame:
 
 # ── Churn prediction ──────────────────────────────────────────────────────────
 
-def build_churn_features(clv: pd.DataFrame) -> pd.DataFrame:
-    snapshot = pd.Timestamp.today()
-    df = clv.copy()
+def build_churn_features(enriched: pd.DataFrame) -> pd.DataFrame:
+    df = enriched.copy()
     df["last_order_date"] = pd.to_datetime(df["last_order_date"])
+    snapshot = df["last_order_date"].max()
     df["days_since_last"] = (snapshot - df["last_order_date"]).dt.days
     df["churned"] = (df["days_since_last"] > CHURN_DAYS).astype(int)
 
     features = [
         "total_orders", "total_revenue", "avg_order_value",
-        "purchase_freq_annual", "clv_12m_est"
+        "avg_freight_ratio", "avg_review_score", "low_score_count",
+        "avg_delivery_days", "avg_days_early", "avg_installments",
+        "unique_sellers"
     ]
     df = df.dropna(subset=features + ["churned"])
     return df, features
 
 
-def train_churn_model(clv: pd.DataFrame):
-    df, features = build_churn_features(clv)
+def train_churn_model(enriched: pd.DataFrame):
+    df, features = build_churn_features(enriched)
 
     X = df[features]
     y = df["churned"]
@@ -198,8 +229,8 @@ if __name__ == "__main__":
     print(f"RFM: {len(rfm)} customers")
     rfm = kmeans_segmentation(rfm)
 
-    clv = load_clv(engine)
-    print(f"CLV: {len(clv)} customers")
-    train_churn_model(clv)
+    enriched = load_enriched_features(engine)
+    print(f"Enriched features: {len(enriched)} customers")
+    train_churn_model(enriched)
 
     print("\nAll outputs written to tableau-exports/ and docs/")
